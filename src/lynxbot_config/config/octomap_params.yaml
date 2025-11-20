@@ -1,0 +1,13 @@
+ 
+# octomap_params.yaml
+octomap_server_node:
+  ros__parameters:
+    frame_id: map # The fixed frame for the map output
+    resolution: 0.05 # 5 cm resolution (Good for Nano/large spaces)
+    sensor_model:
+      max_range: 10.0 # Ignore points beyond 10 meters (ZED 2 max range)
+      hit: 0.7 # Hit probability
+      miss: 0.4 # Miss probability
+    pointcloud_min_z: -1.0 # Ignore points below this height
+    pointcloud_max_z: 5.0 # Ignore points above this height
+    # The default topic is 'cloud_in', but we'll remap it in the launch file.
