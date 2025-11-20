@@ -1,0 +1,13 @@
+# ROS and Colcon Build Artifacts
+build/
+install/
+log/
+.ros/
+
+# Python Artifacts
+__pycache__/
+*.pyc
+
+# Generated URDF and Meshes
+*.urdf
+*.xml.orig

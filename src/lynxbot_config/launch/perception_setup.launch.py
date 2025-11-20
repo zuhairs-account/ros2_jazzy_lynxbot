@@ -1,73 +1,117 @@
 import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import SetEnvironmentVariable, IncludeLaunchDescription
+from launch.actions import (
+    DeclareLaunchArgument,
+    IncludeLaunchDescription,
+    AppendEnvironmentVariable, # Key change: Append, don't Set
+)
 from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.substitutions import LaunchConfiguration, PathJoinSubstitution, TextSubstitution
 from launch_ros.actions import Node
 import xacro
 
 def generate_launch_description():
+    # --- 1. Configuration Variables ---
     pkg_name = 'lynxbot_config'
-    pkg_share = get_package_share_directory(pkg_name)
-
-    # 1. Paths
-    urdf_file = os.path.join(pkg_share, 'urdf', 'zed2.urdf.xacro')
+    pkg_share = get_package_share_directory(pkg_name)# Path to the 'share' folder (so Gazebo can find 'model://lynxbot_config/...')
+    # This goes one level up from the package share directory
+    install_share_path = os.path.dirname(pkg_share)
+    
+    # Path to your custom models (so Gazebo can find 'model://my_cave_model')
+    gazebo_models_path = os.path.join(pkg_share, 'models')
+    
+    # Paths
+    urdf_file = os.path.join(pkg_share, 'urdf', 'static_zed2.urdf.xacro')
     world_file = os.path.join(pkg_share, 'worlds', 'cave.world')
+    gazebo_resource_path = os.path.join(pkg_share, 'models')
 
-    # 2. Process XACRO
-    doc = xacro.parse(open(urdf_file))
-    xacro.process_doc(doc)
-    robot_desc = {'robot_description': doc.toxml()}
+    # Launch Configurations (Arguments)
+    use_sim_time = LaunchConfiguration('use_sim_time')
+    
+    declare_use_sim_time = DeclareLaunchArgument(
+        'use_sim_time',
+        default_value='true',
+        description='Use simulation (Gazebo) clock if true'
+    )
 
-    # 3. GAZEBO CONFIGURATION (Crucial for custom meshes!)
-    # We append the workspace path so Gazebo finds 'model://lynxbot_config/...'
-    # Assuming workspace is at ~/ros2_ws/src
-    workspace_path = os.path.join(pkg_share, '..', '..', '..', 'src')
+    # --- 2. Process XACRO ---
+    # Robustly process the URDF file
+    processed_urdf = xacro.process_file(urdf_file)
+    robot_desc = {'robot_description': processed_urdf.toxml()}
 
-    # NOTE: In binary installs, we might need to point to the install/share directory
-    # But for meshes, Gazebo often looks for the 'src' path if developed locally.
-    # A safer bet for installed packages is adding the share directory:
-    gazebo_model_path = os.path.join(pkg_share, 'models')
+    # --- 2. Environment Setup ---
+    # CRITICAL FIX: We append to the path so we don't lose default models (sun/ground_plane)
+    # We add two paths: 
+    # 1. The 'share' folder (to resolve package:// or model://lynxbot_config)
+    # 2. The 'models' folder (to resolve model://my_cave_model)
+    set_gz_resource_path = AppendEnvironmentVariable(
+        name='GZ_SIM_RESOURCE_PATH', 
+        value=install_share_path + ':' + gazebo_models_path
+    )
 
-    # 4. Nodes
-
-    # Start Gazebo Server
-    start_gazebo_server = IncludeLaunchDescription(
+    # --- 4. Nodes & Actions ---
+    
+    # A. Start Gazebo Sim
+    gz_sim = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
-            os.path.join(get_package_share_directory('gazebo_ros'), 'launch', 'gzserver.launch.py')
+            os.path.join(get_package_share_directory('ros_gz_sim'), 'launch', 'gz_sim.launch.py')
         ),
-        launch_arguments={'world': world_file, 'extra_gazebo_args': '--verbose'}.items()
+        launch_arguments={
+            # -r: Run immediately (no pause)
+            # world_file: The path to your cave.world
+            'gz_args': ['-r ', world_file]
+        }.items(),
     )
 
-    # Start Gazebo Client
-    start_gazebo_client = IncludeLaunchDescription(
-        PythonLaunchDescriptionSource(
-            os.path.join(get_package_share_directory('gazebo_ros'), 'launch', 'gzclient.launch.py')
-        )
-    )
-
-    # Publish Static TF
-    robot_state_publisher = Node(
+    # B. Robot State Publisher (Publishes TFs for the Camera)
+    robot_state_publisher_node = Node(
         package='robot_state_publisher',
         executable='robot_state_publisher',
         output='screen',
-        parameters=[robot_desc]
+        parameters=[
+            robot_desc,
+            {'use_sim_time': use_sim_time}
+        ]
     )
 
-    # Spawn Camera Model (It's technically a robot to Gazebo)
+    # Spawn Camera Model
     spawn_camera = Node(
-        package='gazebo_ros',
-        executable='spawn_entity.py',
-        arguments=['-topic', 'robot_description', '-entity', 'zed2_camera'],
+        package='ros_gz_sim',
+        executable='create',
+        arguments=[
+            '-name', 'zed2_static_camera',
+            '-topic', 'robot_description' 
+            # Note: We removed -x -y -z because the URDF "fixed" joint handles position now.
+        ],
         output='screen'
     )
 
-    return LaunchDescription([
-        # Update GAZEBO_MODEL_PATH so it finds your Cave
-        SetEnvironmentVariable(name='GAZEBO_MODEL_PATH', value=[gazebo_model_path]),
+    # D. Bridge: Gazebo -> ROS 2
+    # This is CRITICAL. The Gazebo plugin inside the URDF might do this automatically,
+    # but explicitly bridging is safer for complex data like Point Clouds if the plugin fails.
+    # For now, we rely on the 'libgazebo_ros_camera.so' plugin you added to the URDF.
+    # If that fails, we would add a 'ros_gz_bridge' node here (like in the Unitree example).
 
-        start_gazebo_server,
-        start_gazebo_client,
-        robot_state_publisher,
-        spawn_camera
+    # E. Visualization (Rviz2)
+    # (Optional: You can remove this if you prefer to launch Rviz separately)
+    rviz_node = Node(
+        package='rviz2',
+        executable='rviz2',
+        name='rviz2',
+        output='screen',
+        arguments=['-d', os.path.join(pkg_share, 'config', 'view_camera.rviz')],
+        parameters=[{'use_sim_time': use_sim_time}],
+        # Only launch if a config file exists (to prevent errors), or remove the argument
+        condition=None 
+    )
+
+    return LaunchDescription([
+        declare_use_sim_time,
+        set_gz_resource_path,
+        
+        gz_sim,
+        robot_state_publisher_node,
+        spawn_camera,
+        # rviz_node # Uncomment if you have an rviz config
     ])
