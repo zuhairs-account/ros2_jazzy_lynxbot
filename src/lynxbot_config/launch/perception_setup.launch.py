@@ -92,6 +92,34 @@ def generate_launch_description():
     # but explicitly bridging is safer for complex data like Point Clouds if the plugin fails.
     # For now, we rely on the 'libgazebo_ros_camera.so' plugin you added to the URDF.
     # If that fails, we would add a 'ros_gz_bridge' node here (like in the Unitree example).
+    # D. Bridge: Gazebo -> ROS 2
+    bridge = Node(
+        package='ros_gz_bridge',
+        executable='parameter_bridge',
+        parameters=[{
+            'config_file': os.path.join(pkg_share, 'config', 'ros_gz_bridge.yaml'),
+            'qos_overrides./tf_static.publisher.durability': 'transient_local',
+        }],
+        arguments=[
+            # Clock (Essential for simulation time)
+            '/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock',
+            
+            # RGB Image: GZ Topic -> ROS Topic
+            '/zed/zed_node/rgb/image_rect_color@sensor_msgs/msg/Image[gz.msgs.Image',
+            
+            # Camera Info: GZ Topic -> ROS Topic
+            '/zed/zed_node/rgb/camera_info@sensor_msgs/msg/CameraInfo[gz.msgs.CameraInfo',
+            
+            # Depth/PointCloud: GZ Topic -> ROS Topic
+            # Note: Use PointCloudPacked for depth cameras in GZ Sim
+            '/zed/zed_node/point_cloud/cloud_registered@sensor_msgs/msg/PointCloud2[gz.msgs.PointCloudPacked',
+            
+            # TF: Bridge dynamic transforms if your camera moves (optional for static)
+            '/tf@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V',
+            '/tf_static@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V'
+        ],
+        output='screen'
+    )
 
     # E. Visualization (Rviz2)
     # (Optional: You can remove this if you prefer to launch Rviz separately)
@@ -113,5 +141,6 @@ def generate_launch_description():
         gz_sim,
         robot_state_publisher_node,
         spawn_camera,
-        # rviz_node # Uncomment if you have an rviz config
+        bridge,
+        rviz_node # Uncomment if you have an rviz config
     ])

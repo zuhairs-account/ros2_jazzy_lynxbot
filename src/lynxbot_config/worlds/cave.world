@@ -12,6 +12,6 @@
     <include>
       <uri>model://my_cave_model</uri>
       <name>cave_instance</name>
-      <pose>0 0 0 0 0 0</pose> </include>
+      <pose>-1.9 -1.77 2.02 0 0 -1.93</pose> </include>
   </world>
 </sdf>
